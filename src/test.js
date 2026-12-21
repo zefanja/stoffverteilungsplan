@@ -26,10 +26,14 @@ function serve(dir) {
   // Termin im eigenen Kalender wählen: Knopf öffnen, zum Monat springen, Tag anklicken
   const pickDp = async (sel, d) => { await p.click(sel); await p.waitForTimeout(80); await p.evaluate(d => { const M = window.__mp; M.UI.dp.month = d.slice(0, 7); M.dpMove(0); }, d); await p.click(`#dpop [data-d="${d}"]`); await p.waitForTimeout(250); };
   if (process.env.MATHJAX_JS) await ctx.route(/cdnjs\.cloudflare\.com\/ajax\/libs\/mathjax\/.*tex-svg/, r => r.fulfill({ path: process.env.MATHJAX_JS, contentType: 'text/javascript' }));
+  // Stundenplan: ersten Unterrichtstag eines Zeitraums auf „–“ setzen
+  const ttDel = async (vid, gi) => { const d0 = await p.evaluate(([v, gi]) => window.__mp.S.cls.kl8.groups[gi].tt.find(x => x.id === v).lessons.slice().sort((a, b) => a.day - b.day || a.period - b.period)[0].day, [vid, gi]);
+    await p.click(`[data-act="ttlen"][data-v="${vid}"][data-d="${d0}"][data-j="0"][data-n="0"]`); };
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   // neuer Browser-Kontext = leerer Speicher; ein Neuladen später prüft, ob alles erhalten bleibt
   await p.goto(BASE + 'index.html#heute'); await p.waitForTimeout(500);
-  await p.evaluate(() => { window.__mp.UI.date = '2026-11-17'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+  // Die Liste klappt Erledigtes ein, „Planung anpassen“ ist zu; die Tests sprechen Zeilen über ihren Index an und öffnen beides
+  await p.evaluate(() => { window.__mp.UI.date = '2026-11-17'; window.__mp.UI.listAll = true; window.__mp.UI.planAdj = true; window.dispatchEvent(new HashChangeEvent('hashchange')); });
   await p.waitForTimeout(200);
 
   // Einrichtungsassistent: öffnet beim ersten Start, fragt Klassen und Unterrichtszeiten ab
@@ -52,13 +56,13 @@ function serve(dir) {
   const ttKeepOb = await p.evaluate(() => JSON.stringify({ kl6: window.__mp.S.cls.kl6.groups[0].tt, kl8: window.__mp.S.cls.kl8.groups[0].tt }));
   await p.click('#overlay [data-act="obstep"][data-v="3"]'); await p.waitForTimeout(100);
   // Unterrichtszeiten: Raster zuerst leer, Weiter erst mit mindestens einer Stunde je Klasse
-  const obE0 = await p.evaluate(() => ({ on: document.querySelectorAll('#overlay .obcell.on').length, dis: document.querySelector('#overlay [data-act="obstep"][data-v="4"]').disabled, need: (document.querySelector('#overlay .obneed') || {}).textContent || '', tt: window.__mp.S.cls.kl8.groups[0].tt.length }));
-  await p.click('#overlay [data-act="obcell"][data-g="kl6.a"][data-d="1"][data-p="1"]'); await p.waitForTimeout(80);
+  const obE0 = await p.evaluate(() => ({ on: document.querySelectorAll('#overlay [data-act="ttlen"][aria-pressed="true"]:not([data-n="0"])').length, dis: document.querySelector('#overlay [data-act="obstep"][data-v="4"]').disabled, need: (document.querySelector('#overlay .obneed') || {}).textContent || '', tt: window.__mp.S.cls.kl8.groups[0].tt.length }));
+  await p.click('#overlay [data-act="ttlen"][data-g="kl6.a"][data-d="1"][data-j="0"][data-n="1"]'); await p.waitForTimeout(80);
   const obE1 = await p.evaluate(() => document.querySelector('#overlay [data-act="obstep"][data-v="4"]').disabled);
-  await p.click('#overlay [data-act="obcell"][data-g="kl8.a"][data-d="1"][data-p="1"]'); await p.waitForTimeout(80);
+  await p.click('#overlay [data-act="ttlen"][data-g="kl8.a"][data-d="1"][data-j="0"][data-n="1"]'); await p.waitForTimeout(80);
   const obE2 = await p.evaluate(() => document.querySelector('#overlay [data-act="obstep"][data-v="4"]').disabled);
   ok(obE0.on === 0 && obE0.dis && /Klasse 6/.test(obE0.need) && /Klasse 8/.test(obE0.need) && obE0.tt === 1 && obE1 && !obE2,
-    'Unterrichtszeiten: Raster leer, Weiter erst wenn jede Klasse mindestens eine Stunde hat ' + JSON.stringify([obE0, obE1, obE2]));
+    'Unterrichtszeiten: alle Tage leer, Weiter erst wenn jede Klasse mindestens eine Stunde hat ' + JSON.stringify([obE0, obE1, obE2]));
   // für die folgenden Tests die Stundenpläne der Vorlage zurückholen (Merker obTT bleibt, das Raster wird nicht erneut geleert)
   await p.evaluate(j => { const t = JSON.parse(j), M = window.__mp; M.S.cls.kl6.groups[0].tt = t.kl6; M.S.cls.kl8.groups[0].tt = t.kl8; M.touch(); }, ttKeepOb);
   await p.click('#overlay [data-act="obstep"][data-v="2"]'); await p.waitForTimeout(80);
@@ -69,42 +73,41 @@ function serve(dir) {
   await p.click('#overlay [data-act="obmode"][data-k="kl6"][data-v="Stränge"]'); await p.waitForTimeout(80);
   const obPL4 = await p.evaluate(() => { const M = window.__mp; return { kl6: M.S.cls.kl6.mode, kl8: M.S.cls.kl8.mode, lbs6: [...document.querySelectorAll('#overlay [data-act="oblb"][data-k="kl6"]')].length }; });
   await p.evaluate(k => { window.__mp.S.cls.kl8.seq = JSON.parse(k); window.__mp.touch(); }, kl8Keep);
-  ok(obPL0.length === 2 && obPL0.every(v => v === 'nacheinander') && obPL1.mode === 'Stränge' && obPL1.sel.length > 3 && /A/.test(obPL1.sel) && /B/.test(obPL1.sel) && obPL2 && !/B/.test(obPL3[0].split('.')[0]) && /A → B → FIL/.test(obPL3[1]) && obPL4.kl6 === 'Stränge' && obPL4.kl8 === 'nacheinander' && obPL4.lbs6 > 1,
+  ok(obPL0.length === 2 && obPL0.every(v => v === 'nacheinander') && obPL1.mode === 'Stränge' && obPL1.sel.length > 3 && /A/.test(obPL1.sel) && /B/.test(obPL1.sel) && obPL2 && !/B/.test(obPL3[0].split('.')[0]) && /Strang A, Strang B, FIL/.test(obPL3[1]) && obPL4.kl6 === 'Stränge' && obPL4.kl8 === 'nacheinander' && obPL4.lbs6 > 1,
     'Schritt Planung: nacheinander vorausgewählt, Lernbereiche einem Strang zuordnen, Stundenplan bietet B nur in Strängen ' + JSON.stringify([obPL0, obPL1, obPL2, obPL3, obPL4]));
   await p.click('#overlay [data-act="obstep"][data-v="3"]'); await p.waitForTimeout(100);
-  ok((await p.$$('#overlay .obgrid')).length === 2, 'Schritt Unterrichtszeiten: ein Wochenraster je Klasse');
+  ok((await p.$$('#overlay .obgrid')).length === 2 && (await p.$$('#overlay .obgrid .ttdays tr')).length === 10 && !(await p.$('#overlay [data-p]')), 'Schritt Unterrichtszeiten: je Klasse die Tage Mo–Fr, ohne Lage im Stundenplan');
   const ttBefore = await p.evaluate(() => window.__mp.S.cls.kl6.groups[0].tt[0].lessons.length);
-  await p.click('#overlay [data-act="obcell"][data-g="kl6.a"][data-d="2"][data-p="7"]'); await p.waitForTimeout(80);
+  await p.click('#overlay [data-act="ttlen"][data-g="kl6.a"][data-d="2"][data-j="0"][data-n="1"]'); await p.waitForTimeout(80);
   const ttMid = await p.evaluate(() => window.__mp.S.cls.kl6.groups[0].tt[0].lessons.length);
-  ok(ttMid === ttBefore + 1, 'Klick ins Raster legt eine Stunde an (Di, 7. Std.)');
+  ok(ttMid === ttBefore + 1, 'Klick auf „1 Std.“ legt am Dienstag eine Stunde an');
   await p.screenshot({ path: path.join(OUT, 's_assistent_zeiten.png') });
   // Handy: Klick in eine untere Stunde des Rasters lässt die Scrollposition stehen
   const vpKeep = p.viewportSize();
   await p.setViewportSize({ width: 430, height: 800 }); await p.waitForTimeout(150);
   const obSc = await p.evaluate(() => { const el = document.getElementById('overlay'), c = [el, el.querySelector('.ov-card'), el.querySelector('.obbody')].find(n => n && n.scrollHeight > n.clientHeight + 50);
     if (!c) return null; c.scrollTop = c.scrollHeight; return { sel: c === el ? '' : c.classList.contains('obbody') ? '.obbody' : '.ov-card', top: c.scrollTop }; });
-  await p.click('#overlay [data-act="obcell"][data-g="kl8.a"][data-d="1"][data-p="8"]'); await p.waitForTimeout(150);
+  await p.click('#overlay [data-act="ttlen"][data-g="kl8.a"][data-d="5"][data-j="0"][data-n="2"]'); await p.waitForTimeout(150);
   const obSc2 = await p.evaluate(sel => { const el = document.getElementById('overlay'), c = sel ? el.querySelector(sel) : el; return c.scrollTop; }, obSc && obSc.sel);
-  await p.click('#overlay [data-act="obcell"][data-g="kl8.a"][data-d="1"][data-p="8"]'); await p.waitForTimeout(80);
+  await p.click('#overlay [data-act="ttlen"][data-g="kl8.a"][data-d="5"][data-j="0"][data-n="1"]'); await p.waitForTimeout(80);
   const obSc3 = await p.evaluate(sel => { const el = document.getElementById('overlay'), c = sel ? el.querySelector(sel) : el; return c.scrollTop; }, obSc && obSc.sel);
-  if (await p.evaluate(() => window.__mp.S.cls.kl8.groups[0].tt.some(v => v.lessons.some(l => +l.day === 1 && +l.period === 8)))) { await p.click('#overlay [data-act="obcell"][data-g="kl8.a"][data-d="1"][data-p="8"]'); await p.waitForTimeout(80); }
   await p.setViewportSize(vpKeep); await p.waitForTimeout(100);
-  ok(!!obSc && obSc.top > 100 && Math.abs(obSc2 - obSc.top) < 5 && Math.abs(obSc3 - obSc.top) < 5, 'Assistent auf dem Handy: Klick ins Raster springt nicht nach oben ' + JSON.stringify([obSc, obSc2, obSc3]));
-  // kl6 läuft in Strängen: Spur A → B → frei
-  await p.click('#overlay [data-act="obcell"][data-g="kl6.a"][data-d="2"][data-p="7"]'); await p.waitForTimeout(50);
-  await p.click('#overlay [data-act="obcell"][data-g="kl6.a"][data-d="2"][data-p="7"]'); await p.waitForTimeout(50);
-  ok(await p.evaluate(n => window.__mp.S.cls.kl6.groups[0].tt[0].lessons.length === n, ttBefore), 'Weitere Klicks wechseln die Spur und entfernen die Stunde wieder');
-  // Zwei Stunden direkt nacheinander in derselben Spur werden zur Doppelstunde
-  const cell = (d, pp) => p.click(`#overlay [data-act="obcell"][data-g="kl6.a"][data-d="${d}"][data-p="${pp}"]`).then(() => p.waitForTimeout(50));
+  ok(!!obSc && obSc.top > 100 && Math.abs(obSc2 - obSc.top) < 5 && Math.abs(obSc3 - obSc.top) < 5, 'Assistent auf dem Handy: Klick auf einen Tag springt nicht nach oben ' + JSON.stringify([obSc, obSc2, obSc3]));
+  // kl6 läuft in Strängen: Spur wählen, „–“ entfernt die Stunde wieder
   const di = () => p.evaluate(() => window.__mp.S.cls.kl6.groups[0].tt[0].lessons.filter(l => +l.day === 2).map(l => `${l.period}${l.track}${l.len === 2 ? '×2' : ''}`).join(','));
-  await cell(2, 6); await cell(2, 7); const ob1 = await di();
-  const ob1ui = await p.evaluate(() => [!!document.querySelector('#overlay [data-p="6"][data-d="2"].dtop'), !!document.querySelector('#overlay [data-p="7"][data-d="2"].dbot')]);
-  await cell(2, 7); const ob2 = await di();          // 7. Std. wechselt nach B: keine Doppelstunde mehr
-  await cell(2, 7); const ob3 = await di();          // 7. Std. frei
-  await cell(2, 8); await cell(2, 7); const ob4 = await di();   // drei Stunden A hintereinander: 6+7 Doppel, 8 einzeln
-  for (const pp of [8, 7, 6]) { await cell(2, pp); await cell(2, pp); }
-  const ob5 = await di();
-  ok(ob1 === '6A×2' && ob1ui.every(Boolean) && ob2 === '6A,7B' && ob3 === '6A' && ob4 === '6A×2,8A' && ob5 === '', 'Assistent: zwei Stunden nacheinander in derselben Spur werden zur Doppelstunde ' + JSON.stringify([ob1, ob1ui, ob2, ob3, ob4, ob5]));
+  await p.selectOption('#overlay [data-act="tttrack"][data-g="kl6.a"][data-d="2"][data-j="0"]', 'B'); await p.waitForTimeout(80);
+  const ob0 = await di();
+  await p.click('#overlay [data-act="ttlen"][data-g="kl6.a"][data-d="2"][data-j="0"][data-n="0"]'); await p.waitForTimeout(80);
+  ok(ob0 === '1B' && await p.evaluate(n => window.__mp.S.cls.kl6.groups[0].tt[0].lessons.length === n, ttBefore), 'Spur wählbar, „–“ entfernt die Stunde wieder ' + ob0);
+  // Doppelstunde und eine zweite Stunde am selben Tag (keine Doppelstunde, eigene Spur)
+  const tday = (j, n) => p.click(`#overlay [data-act="ttlen"][data-g="kl6.a"][data-d="2"][data-j="${j}"][data-n="${n}"]`).then(() => p.waitForTimeout(60));
+  await tday(0, 2); const ob1 = await di();
+  const ob1ui = await p.evaluate(() => !!document.querySelector('#overlay [data-act="ttlen"][data-g="kl6.a"][data-d="2"][data-j="0"][data-n="2"][aria-pressed="true"]'));
+  await p.click('#overlay [data-act="ttdayadd"][data-g="kl6.a"][data-d="2"]'); await p.waitForTimeout(60); const ob2 = await di();
+  const ob2s = await p.evaluate(() => { const M = window.__mp; M.touch(); const d = M.schedule('kl6.a').slots.filter(s => s.date === '2026-11-17'); return d.map(s => s.track).join(''); });
+  await tday(1, 0); const ob3 = await di();
+  await tday(0, 0); const ob4 = await di();
+  ok(ob1 === '1A×2' && ob1ui && ob2 === '1A×2,4B' && ob2s === 'AAB' && ob3 === '1A×2' && ob4 === '', 'Assistent: Doppelstunde je Tag, zweite Stunde am selben Tag in eigener Spur ' + JSON.stringify([ob1, ob1ui, ob2, ob2s, ob3, ob4]));
   await p.click('#overlay [data-act="obstep"][data-v="4"]'); await p.waitForTimeout(80);
   await p.click('#overlay [data-act="obdone"]'); await p.waitForTimeout(150);
   ok(await p.evaluate(() => document.getElementById('overlay').hidden && window.__mp.S.settings.onboarded && JSON.stringify(window.__mp.cal().classes) === '["kl6","kl8"]'), 'Assistent beendet: Klassen festgelegt');
@@ -156,32 +159,30 @@ function serve(dir) {
   } else console.log('info MathJax nicht erreichbar: Formeln bleiben als Text (MATHJAX_JS setzen, um den Satz zu testen)');
 
   // Design: Seitenleiste mit Logo, Kacheln, Lernübersicht
-  ok((await p.innerText('#nav')).includes('Lernübersicht') && !(await p.innerText('#nav')).includes('Engine'), 'Navigation heißt „Lernübersicht“');
+  ok((await p.$$eval('#nav a', as => as.map(a => a.textContent.replace(/[^A-Za-zäöü]/g, '')).join(' '))) === 'Heute Jahr Stoff Einstellungen', 'Navigation: Heute · Jahr · Stoff · Einstellungen');
   ok(await p.evaluate(() => [...document.querySelectorAll('.side img')].every(i => i.complete && i.naturalWidth > 0)), 'Logo und Felszeichen werden geladen');
-  ok((await p.$$('.tiles .tile')).length === 4, 'Heute zeigt vier Kennzahl-Kacheln');
+  ok((await p.$$('.tside .tsbox')).length === 3 && /Demnächst/.test(await p.innerText('.tside')) && /Stand im Jahr/.test(await p.innerText('.tside')), 'Heute: Seitenleiste mit Demnächst, Stand im Jahr und Notiz');
   // Klassen-Umschalter oben
   ok((await p.$$('.tcard')).length === 1, 'Heute zeigt nur die gewählte Klasse');
-  await p.click('#ctx [data-k="kl8"]'); await p.waitForTimeout(100);
+  await p.click('#ctx [data-act="pickg"][data-g="kl8.a"]'); await p.waitForTimeout(100);
   ok((await p.innerText('.tcard h2')) === 'Klasse 8', 'Umschalter: Heute zeigt Klasse 8');
   for (const h of ['plan', 'sequenz', 'einheiten', 'lernuebersicht', 'einstellungen']) {
     await p.evaluate(h => location.hash = h, h); await p.waitForTimeout(150);
     ok((await p.innerText('main')).includes('Klasse 8'), `${h} folgt der gewählten Klasse`);
   }
-  // Schulart-Umschalter: Oberschule hat noch keinen Lehrplan
-  ok((await p.$$('#ctx .grades button')).length === 8 && (await p.$$('#ctx .grades button[disabled]')).length === 6, 'GYM: Klassen 5–12, nur 6 und 8 wählbar');
-  await p.click('#ctx [data-act="type"][data-v="os"]'); await p.waitForTimeout(100);
-  ok((await p.$$('#ctx .grades button')).length === 6 && (await p.$$('#ctx .grades button[disabled]')).length === 6, 'OS: Klassen 5–10, ohne eigene Klasse keine wählbar');
-  ok((await p.innerText('main')).includes('keine Klasse der Schulart Oberschule'), 'OS: Hinweis statt Plan (keine eigene OS-Klasse)');
+  // Kontextleiste: nur eigene Klassen als Chips, aufsteigend (GYM vor OS); „Alle“ nur auf der Heute-Seite
+  ok(!(await p.$('#ctx [data-g="all"]')) && !(await p.$('#ctx [data-act="type"]')), 'Außerhalb von Heute kein „Alle“, keine Schulart-Auswahl');
   await p.evaluate(() => location.hash = 'heute'); await p.waitForTimeout(100);
-  ok((await p.innerText('main')).includes('keine Klasse der Schulart Oberschule'), 'OS: Heute zeigt Hinweis');
-  await p.click('#ctx [data-act="type"][data-v="gym"]'); await p.waitForTimeout(100);
-  ok((await p.innerText('.tcard h2')) === 'Klasse 8', 'Zurück zu GYM: Klasse 8 wieder gewählt');
-  await p.click('[data-act="todaycls"][data-v="all"]').catch(() => {});
-  await p.evaluate(() => location.hash = 'heute'); await p.waitForTimeout(100);
-  await p.click('[data-act="todaycls"][data-v="all"]'); await p.waitForTimeout(100);
-  ok((await p.$$('.tcard')).length === 2, 'Heute: „Alle Klassen“ zeigt beide');
-  ok((await p.$$('.tiles')).length === 0, 'Bei „Alle meine Klassen“ keine Kacheln');
-  await p.click('[data-act="todaycls"][data-v="one"]'); await p.waitForTimeout(100);
+  const chipOrd = await p.evaluate(async () => { const M = window.__mp, keep = M.cal().classes.slice(); M.cal().classes = ['os7rs', 'kl8', 'gym5', 'kl6']; M.UI.todayAll = true; M.touch(); location.hash = 'heute'; window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await new Promise(r => setTimeout(r, 150));
+    const out = { chips: [...document.querySelectorAll('#ctx [data-act="pickg"]')].map(b => b.dataset.g).join(','), cards: [...document.querySelectorAll('.tcard h2')].map(h => h.textContent).join(',') };
+    M.cal().classes = keep; M.UI.todayAll = false; M.touch(); window.dispatchEvent(new HashChangeEvent('hashchange')); await new Promise(r => setTimeout(r, 100)); return out; });
+  ok(chipOrd.chips === 'all,gym5.a,kl6.a,kl8.a,os7rs.a' && chipOrd.cards === 'GYM · Klasse 5,GYM · Klasse 6,GYM · Klasse 8,OS · Klasse 7 RS', 'Alle: Klassen aufsteigend, GYM vor OS ' + JSON.stringify(chipOrd));
+  ok((await p.innerText('.tcard h2')) === 'Klasse 8', 'Klasse 8 bleibt gewählt');
+  await p.click('#ctx [data-act="pickg"][data-g="all"]'); await p.waitForTimeout(100);
+  ok((await p.$$('.tcard')).length === 2, 'Heute: „Alle“ zeigt beide');
+  await p.click('#ctx [data-act="pickg"][data-g="kl8.a"]'); await p.waitForTimeout(100);
+  ok((await p.$$('.tcard')).length === 1, 'Chip wählt wieder eine Klasse');
 
   // Stundenplan-Zeiträume
   await p.evaluate(() => location.hash = 'einstellungen'); await p.waitForTimeout(150);
@@ -192,7 +193,7 @@ function serve(dir) {
   ok((await p.$$('.ttv')).length === 3, 'Neuer Zeitraum ab 22.02.2027 angelegt');
   // im neuen Zeitraum eine Stunde löschen -> weniger Kapazität
   const vid = await p.evaluate(() => window.__mp.S.cls.kl8.groups[0].tt.find(v => v.frm === '2027-02-22').id);
-  await p.click(`[data-act="tldel"][data-v="${vid}"][data-i="0"]`); await p.waitForTimeout(100);
+  await ttDel(vid, 0); await p.waitForTimeout(100);
   const capAfter = await p.evaluate(() => window.__mp.schedule('kl8').cap.A);
   ok(capAfter < capBefore, `Kapazität sinkt nach Stundenplanwechsel (${capBefore} -> ${capAfter})`);
   // Zeitraum ohne Unterricht
@@ -280,7 +281,7 @@ function serve(dir) {
   await p.screenshot({ path: path.join(OUT, 's_parallel.png'), fullPage: true });
   // Stundenplan nur für 8b ändern: erste Stunde des letzten Zeitraums löschen
   const vb = await p.evaluate(() => { const g = window.__mp.S.cls.kl8.groups[1]; return g.tt[g.tt.length - 1].id; });
-  await p.click(`[data-act="tldel"][data-v="${vb}"][data-i="0"]`); await p.waitForTimeout(100);
+  await ttDel(vb, 1); await p.waitForTimeout(100);
   const caps = await p.evaluate(() => [window.__mp.schedule('kl8.a').cap.A, window.__mp.schedule('kl8.b').cap.A, window.__mp.S.cls.kl8.groups[0].tt.map(v => v.lessons.length).join()]);
   ok(caps[1] < caps[0], `Eigener Stundenplan: 8b hat weniger Stunden (${caps[0]} / ${caps[1]}), 8a unverändert (${caps[2]})`);
   // Sequenz einmal ändern -> beide folgen
@@ -303,20 +304,19 @@ function serve(dir) {
   if (rv) { await rv.click(); await p.waitForTimeout(80); await p.click('[data-act="rate"][data-g="3"]'); await p.waitForTimeout(80); }
   const eng = await p.evaluate(() => [Object.keys(window.__mp.S.eng['kl8.a'].cards).length, Object.keys(window.__mp.S.eng['kl8.b'].cards).length]);
   ok(!rv || eng[1] > eng[0], `Bewertung landet nur im Lernstand von 8b (${eng[0]} / ${eng[1]})`);
-  await p.click('[data-act="todaycls"][data-v="all"]'); await p.waitForTimeout(100);
-  ok((await p.$$('.tcard')).length === 3, 'Alle meine Klassen: Klasse 6, 8a, 8b');
-  await p.click('[data-act="todaycls"][data-v="one"]'); await p.waitForTimeout(100);
-  await p.click('#ctx [data-act="grp"][data-g="kl8.a"]'); await p.waitForTimeout(100);
+  await p.click('#ctx [data-act="pickg"][data-g="all"]'); await p.waitForTimeout(100);
+  ok((await p.$$('.tcard')).length === 3 && (await p.$$eval('#ctx [data-act="pickg"]', bs => bs.map(b => b.dataset.g).join())) === 'all,kl6.a,kl8.a,kl8.b', 'Alle meine Klassen: Klasse 6, 8a, 8b');
+  await p.click('#ctx [data-act="pickg"][data-g="kl8.a"]'); await p.waitForTimeout(100);
   ok((await p.innerText('.tcard h2')) === '8a', 'Umschalten auf 8a');
   // Meine Klassen: Klasse 6 abwählen
   await p.evaluate(() => location.hash = 'einstellungen'); await p.waitForTimeout(150);
   await p.uncheck('[data-act="mine"][data-k="kl6"]'); await p.waitForTimeout(150);
   ok(await p.evaluate(() => JSON.stringify(window.__mp.cal().classes) === '["kl8"]'), 'Meine Klassen 2026/27: nur Klasse 8');
-  ok(await p.$$eval('#ctx .grades button', bs => bs.some(e => e.textContent === '6' && e.disabled && /nicht zu deinen Klassen/.test(e.title))), 'Leiste: Klasse 6 ausgegraut');
+  ok(!(await p.$('#ctx [data-g="kl6.a"]')), 'Leiste: Klasse 6 nicht mehr da');
   await p.evaluate(() => location.hash = 'heute'); await p.waitForTimeout(150);
-  await p.click('[data-act="todaycls"][data-v="all"]'); await p.waitForTimeout(100);
+  await p.click('#ctx [data-act="pickg"][data-g="all"]'); await p.waitForTimeout(100);
   ok(JSON.stringify(await p.$$eval('.tcard h2', hs => hs.map(h => h.textContent))) === JSON.stringify(['GYM · 8a', 'GYM · 8b']), 'Alle meine Klassen: nur 8a und 8b');
-  await p.click('[data-act="todaycls"][data-v="one"]'); await p.waitForTimeout(100);
+  await p.click('#ctx [data-act="pickg"][data-g="kl8.a"]'); await p.waitForTimeout(100);
   await p.evaluate(() => location.hash = 'einstellungen'); await p.waitForTimeout(150);
   await p.selectOption('[data-act="gcount"][data-k="kl8"]', '1'); await p.waitForTimeout(100);
   ok(await p.$('[data-act="gdel"][data-k="kl8"]') !== null, 'Zurück auf 1 Klasse fragt nach');
@@ -426,7 +426,7 @@ function serve(dir) {
   await p.click('[data-act="atomreset"][data-code="A1"]'); await p.waitForTimeout(150);
   // Heute: eine Doppelstunde derselben Einheit ist ein Block; gehalten und Ausfall gelten für beide Schulstunden
   await p.evaluate(d => { window.__mp.UI.date = d; location.hash = 'heute'; }, dsetup.day); await p.waitForTimeout(200);
-  const dhb = await p.evaluate(() => { const sl = [...document.querySelectorAll('.tcard .slot')]; const d = sl.find(x => /Doppel/.test(x.querySelector('.per').textContent) && /–/.test(x.querySelector('.per').textContent)); return { n: sl.length, keys: d ? d.querySelector('[data-act="done"]').dataset.key : null, title: d ? d.querySelector('.stitle').textContent : '' }; });
+  const dhb = await p.evaluate(() => { const sl = [...document.querySelectorAll('.tcard .slot')]; const d = sl.find(x => { const b = x.querySelector('[data-act="done"]'), t = x.querySelector('.per'); return b && b.dataset.key.includes(',') && t && /^Doppel/.test(t.textContent) && !/Std\./.test(t.textContent); }); return { n: sl.length, keys: d ? d.querySelector('[data-act="done"]').dataset.key : null, title: d ? d.querySelector('.stitle').textContent : '' }; });
   await p.click('.tcard .slot [data-act="done"][data-key*=","]'); await p.waitForTimeout(150);
   const dhd = await p.evaluate(k => k.split(',').every(x => window.__mp.S.cls.kl6.groups[0].done[x]), dhb.keys);
   await p.click('.tcard .slot [data-act="cancel"][data-key*=","]'); await p.waitForTimeout(150);
@@ -483,10 +483,10 @@ function serve(dir) {
   await p.evaluate(() => { location.hash = 'einheiten'; }); await p.waitForTimeout(150);
   await p.evaluate(() => window.scrollTo(0, 1500)); await p.waitForTimeout(50);
   const sy0 = await p.evaluate(() => window.scrollY);
-  await p.click('#nav a[href="#lernuebersicht"]'); await p.waitForTimeout(200);
+  await p.click('.subtabs a[href="#lernuebersicht"]'); await p.waitForTimeout(200);
   const sy1 = await p.evaluate(() => window.scrollY);
   await p.evaluate(() => window.scrollTo(0, 800)); await p.waitForTimeout(50);
-  await p.click('#nav a[href="#lernuebersicht"]'); await p.waitForTimeout(150);
+  await p.click('.subtabs a[href="#lernuebersicht"]'); await p.waitForTimeout(150);
   const sy2 = await p.evaluate(() => window.scrollY);
   ok(sy0 > 0 && sy1 === 0 && sy2 === 0, 'Navigation: neue Seite beginnt oben, Klick auf die offene Seite scrollt nach oben ' + JSON.stringify([sy0, sy1, sy2]));
 
@@ -573,7 +573,7 @@ function serve(dir) {
   // Jahresplan = Sequenz: alte Adresse #sequenz öffnet die Liste, Navigation ohne „Sequenz“
   await p.evaluate(() => { location.hash = 'heute'; location.hash = 'sequenz'; }); await p.waitForTimeout(150);
   const pjAlias = await p.evaluate(() => ({ hash: location.hash, list: !!document.querySelector('table.seq'), nav: [...document.querySelectorAll('#nav a')].map(a => a.getAttribute('href')).join(), cur: (document.querySelector('#nav a[aria-current="page"]') || {}).textContent }));
-  ok(pjAlias.hash === '#plan' && pjAlias.list && !pjAlias.nav.includes('sequenz') && pjAlias.cur === 'Jahresplan', 'Alte Adresse #sequenz öffnet den Jahresplan als Liste, Navigation ohne Sequenz ' + JSON.stringify(pjAlias));
+  ok(pjAlias.hash === '#plan' && pjAlias.list && !pjAlias.nav.includes('sequenz') && pjAlias.cur === 'Jahr', 'Alte Adresse #sequenz öffnet den Jahresplan als Liste, Navigation ohne Sequenz ' + JSON.stringify(pjAlias));
   // Wochenansicht: Einheit anklicken öffnet die Bearbeiten-Leiste; +1 Std. mit Vorschau, Verschieben nur im Strang
   await p.click('[data-act="planview"][data-v="weeks"]'); await p.waitForTimeout(150);
   const pjT2 = await p.evaluate(() => { const M = window.__mp, C = M.S.cls.kl8, r = C.seq.find(x => x.code === 'T2'); return { id: r.id, hours: r.hours, idx: C.seq.indexOf(r) }; });
@@ -681,7 +681,7 @@ function serve(dir) {
     C.groups[0].pin = JSON.parse(keep); C.seq = JSON.parse(keepSeq); C.groups[0].tt = JSON.parse(keepTT); M.touch();
     return res; });
   await p.evaluate(() => { const M = window.__mp; M.UI.cls = 'kl6'; M.UI.type = 'gym'; location.hash = 'heute'; location.hash = 'sequenz'; }); await p.waitForTimeout(200);
-  const nostUi = await p.evaluate(() => [...document.querySelectorAll('table.seq tbody tr')].filter(tr => /KA\d/.test(tr.querySelector('.chip').textContent)).map(tr => !tr.querySelector('select[data-act="strand"]')));
+  const nostUi = await p.evaluate(() => [...document.querySelectorAll('table.seq tbody tr')].filter(tr => tr.querySelector('.chip') && /KA\d/.test(tr.querySelector('.chip').textContent)).map(tr => !tr.querySelector('select[data-act="strand"]')));
   await p.evaluate(() => { location.hash = 'heute'; }); await p.waitForTimeout(150);
   ok(nost.strand === 'B' && nost.arbeit === '2027-01-11/A' && nost.gapsA === 0 && nost.gapsB === 0 && nostUi.length === 4 && nostUi.every(Boolean),
     'Leistungsnachweis ohne Strang: KA2 liegt am Termin in einer Stunde von Strang A, beide Stränge ohne Lücken, Sequenz zeigt keinen Strang ' + JSON.stringify([nost, nostUi]));
@@ -689,7 +689,7 @@ function serve(dir) {
   const hscroll = [], vpPlan = p.viewportSize(), uiPlan = await p.evaluate(() => [window.__mp.UI.cls, window.__mp.UI.type, window.__mp.UI.planView]);
   for (const w of [1280, 1024, 800, 390]) {
     await p.setViewportSize({ width: w, height: 900 });
-    for (const c of ['kl6', 'kl8']) for (const v of ['blocks', 'weeks', 'list']) {
+    for (const c of ['kl6', 'kl8']) for (const v of ['timeline', 'week', 'blocks', 'weeks', 'list']) {
       await p.evaluate(([c, v]) => { const M = window.__mp; M.UI.cls = c; M.UI.type = 'gym'; M.UI.planView = v; location.hash = 'plan'; window.dispatchEvent(new HashChangeEvent('hashchange')); }, [c, v]); await p.waitForTimeout(120);
       const bad = await p.evaluate(() => [document.documentElement, ...document.querySelectorAll('main .tscroll')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => (e.className || 'html') + ' ' + e.scrollWidth + '/' + e.clientWidth));
       if (bad.length) hscroll.push([w, c, v, bad]);
@@ -772,7 +772,7 @@ function serve(dir) {
   const strandUi = [];
   for (const k of ['kl6', 'kl8', 'gym9', 'os8rs']) {
     await p.evaluate(k => { const M = window.__mp; M.UI.cls = k; M.UI.type = window.PLAN_DATA.classes[k].type; location.hash = 'heute'; location.hash = 'sequenz'; }, k); await p.waitForTimeout(150);
-    strandUi.push(await p.evaluate(() => [...document.querySelectorAll('table.seq tbody tr')].filter(tr => /^(KA|KL|LK|PR|PJ)\d/.test(tr.querySelector('.chip').textContent.trim())).some(tr => tr.querySelector('select[data-act="strand"]'))));
+    strandUi.push(await p.evaluate(() => [...document.querySelectorAll('table.seq tbody tr')].filter(tr => tr.querySelector('.chip') && /^(KA|KL|LK|PR|PJ)\d/.test(tr.querySelector('.chip').textContent.trim())).some(tr => tr.querySelector('select[data-act="strand"]'))));
   }
   await p.evaluate(([c, t]) => { const M = window.__mp; M.UI.cls = c; M.UI.type = t; location.hash = 'heute'; }, uiKeep); await p.waitForTimeout(150);
   ok(strandUi.every(x => !x), 'Leistungsnachweise ohne Strangauswahl in der Sequenz ' + JSON.stringify(strandUi));
@@ -905,8 +905,8 @@ function serve(dir) {
   await p.check('[data-act="mine"][data-k="os7hs"]'); await p.waitForTimeout(100);
   await p.check('[data-act="mine"][data-k="os7rs"]'); await p.waitForTimeout(150);
   ok(await p.evaluate(() => window.__mp.UI.cls === 'os7rs' && window.__mp.UI.type === 'os'), 'Meine Klassen: OS 7 RS angehakt und gewählt');
-  ok((await p.innerText('#ctx')).includes('HS') && (await p.innerText('#ctx')).includes('RS'), 'Leiste zeigt Umschalter HS | RS');
-  await p.click('#ctx [data-k="os7hs"][title="Hauptschulbildungsgang"]'); await p.waitForTimeout(150);
+  ok((await p.innerText('#ctx')).includes('7 HS') && (await p.innerText('#ctx')).includes('7 RS'), 'Leiste zeigt Chips 7 HS und 7 RS');
+  await p.click('#ctx [data-act="pickg"][data-g="os7hs.a"]'); await p.waitForTimeout(150);
   await p.evaluate(() => location.hash = 'einheiten'); await p.waitForTimeout(200);
   const ein = await p.innerText('main');
   ok(ein.includes('Klasse 7 HS') && ein.includes('Anteile und Prozente') && ein.includes('Ziele der Klassenstufe'), 'Einheiten OS 7 HS aus dem Lehrplan mit Zielen');
@@ -917,10 +917,10 @@ function serve(dir) {
   // Doppelstunde: ein Eintrag mit Dauer 2 belegt zwei aufeinanderfolgende Stunden
   const slotsWeek = () => p.evaluate(() => window.__mp.schedule('os7hs.a').slots.filter(s => s.date >= '2026-11-23' && s.date <= '2026-11-27').map(s => s.date.slice(8) + '/' + s.period).join(','));
   const dsBefore = await slotsWeek();
-  await p.selectOption('.ttv.cur select[data-f="len"][data-i="0"]', '2'); await p.waitForTimeout(150);
+  await p.click('.ttv.cur [data-act="ttlen"][data-d="1"][data-j="0"][data-n="2"]'); await p.waitForTimeout(150);
   const dsAfter = await slotsWeek();
   ok(dsBefore.split(',').length === 4 && dsAfter.split(',').length === 5 && dsAfter.includes('23/2') && dsAfter.includes('23/3') && (await p.innerText('.ttv.cur')).includes('5 Unterrichtsstunden pro Woche'), 'Doppelstunde zählt im Plan als zwei Stunden ' + dsBefore + ' → ' + dsAfter);
-  await p.selectOption('.ttv.cur select[data-f="len"][data-i="0"]', '1'); await p.waitForTimeout(150);
+  await p.click('.ttv.cur [data-act="ttlen"][data-d="1"][data-j="0"][data-n="1"]'); await p.waitForTimeout(150);
   // letzter Unterrichtstag: eigener Wert kürzt den Plan, zurücksetzen auf Schuljahresende
   await p.fill('input[data-act="lastday"]', '2027-06-30'); await p.dispatchEvent('input[data-act="lastday"]', 'change'); await p.waitForTimeout(150);
   const ld = await p.evaluate(() => [window.__mp.S.cls.os7hs.lastDay, window.__mp.schedule('os7hs.a').slots.every(s => s.date <= '2027-06-30')]);
@@ -928,6 +928,45 @@ function serve(dir) {
   ok(ld[0] === '2027-06-30' && ld[1] && (await p.evaluate(() => window.__mp.S.cls.os7hs.lastDay === undefined)), 'Letzter Unterrichtstag einstellbar und zurücksetzbar ' + JSON.stringify(ld));
   await p.uncheck('[data-act="mine"][data-k="os7hs"]'); await p.uncheck('[data-act="mine"][data-k="os7rs"]'); await p.waitForTimeout(150);
   ok(await p.evaluate(() => window.__mp.UI.type === 'gym' && ['kl6', 'kl8'].includes(window.__mp.UI.cls)), 'Nach dem Abwählen zurück zu einer eigenen GYM-Klasse');
+  // Neue Oberfläche: Notiz je Tag, Unterrichtsmodus, Lesezeichen, Zeitleiste und Woche
+  await p.evaluate(() => { const M = window.__mp; M.UI.cls = 'kl8'; M.UI.type = 'gym'; M.UI.todayAll = false; M.UI.date = '2027-01-11'; M.UI.dateAuto = null; location.hash = 'heute'; window.dispatchEvent(new HashChangeEvent('hashchange')); }); await p.waitForTimeout(200);
+  const ng = await p.evaluate(() => window.__mp.curG()), noteSel = `.tside textarea[data-act="note"][data-g="${ng}"]`;
+  await p.fill(noteSel, 'Arbeitsblatt einsammeln'); await p.dispatchEvent(noteSel, 'change'); await p.waitForTimeout(80);
+  const nNote = await p.evaluate(g => { const M = window.__mp, k = g.split('.')[0]; return (M.S.cls[k].groups.find(x => x.id === g.split('.')[1]).notes || {})['2027-01-11']; }, ng);
+  const teachBtn = await p.$('.tcard [data-act="teach"]');
+  let teach = null;
+  if (teachBtn) {
+    await teachBtn.click(); await p.waitForTimeout(150);
+    const t0 = await p.evaluate(() => ({ card: !!document.querySelector('#overlay .ov-card.teach'), title: (document.querySelector('#overlay .ttitle') || {}).textContent || '', q: document.querySelectorAll('#overlay .tqs li').length, a: document.querySelectorAll('#overlay .tqa').length }));
+    await p.keyboard.press(' '); await p.waitForTimeout(100);
+    const a1 = await p.evaluate(() => document.querySelectorAll('#overlay .tqa').length);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+    teach = Object.assign(t0, { a1, closed: await p.evaluate(() => document.getElementById('overlay').hidden) });
+  }
+  ok(nNote === 'Arbeitsblatt einsammeln' && teach && teach.card && teach.title.length > 3 && teach.a === 0 && (teach.q === 0 || teach.a1 === 1) && teach.closed, 'Heute: Notiz je Tag gespeichert; Unterrichtsmodus mit Thema, Fragen, Leertaste deckt eine Lösung auf, Esc schließt ' + JSON.stringify([nNote, teach]));
+  await p.evaluate(() => { const M = window.__mp; M.UI.planView = 'week'; location.hash = 'plan'; }); await p.waitForTimeout(200);
+  const wk = await p.evaluate(() => ({ cols: document.querySelectorAll('.wkcol').length, note: [...document.querySelectorAll('.wkc')].some(c => /Arbeitsblatt einsammeln/.test(c.textContent)), head: (document.querySelector('.wkbar b') || {}).textContent }));
+  await p.click('.wkc:has(.wkn)'); await p.waitForTimeout(200);
+  const wkGo = await p.evaluate(() => [location.hash, window.__mp.UI.date]);
+  ok(wk.cols === 5 && wk.note && /KW 2/.test(wk.head) && wkGo[0] === '#heute' && wkGo[1] === '2027-01-11', 'Woche: Mo–Fr aller Klassen mit Notiz, Klick führt zum Tag auf der Heute-Seite ' + JSON.stringify([wk, wkGo]));
+  await p.fill(noteSel, ''); await p.dispatchEvent(noteSel, 'change'); await p.waitForTimeout(80);
+  await p.evaluate(() => { const M = window.__mp; M.UI.planView = 'timeline'; M.UI.planSel = null; location.hash = 'plan'; }); await p.waitForTimeout(200);
+  const tl = await p.evaluate(() => ({ b: document.querySelectorAll('.tlb').length, f: document.querySelectorAll('.tlf').length, hol: document.querySelectorAll('.tlhol').length, now: !!document.querySelector('.tlnow'), ln: window.__mp.lnDates(window.__mp.curG()).filter(x => !x.inLesson && x.date).length }));
+  await p.click('.tlb:not(.buf)'); await p.waitForTimeout(150);
+  const tlEd = await p.evaluate(() => !!document.querySelector('.tled .pcard [data-act="hrs"]'));
+  ok(tl.b > 10 && tl.f === tl.ln && tl.f >= 3 && tl.hol >= 4 && tl.now && tlEd, 'Zeitleiste: Einheiten als Blöcke, Leistungsnachweise als Fähnchen, Ferien, Heute-Linie; Klick öffnet die Bearbeitung ' + JSON.stringify([tl, tlEd]));
+  const bm = await p.evaluate(() => { const s = document.querySelector('[data-act="bookmark"]'); return s ? { n: +s.dataset.n, row: +s.dataset.row, opts: s.options.length } : null; });
+  let bmRes = null;
+  if (bm && bm.n > 1) {
+    const adj0 = await p.evaluate(g => JSON.stringify(window.__mp.S.cls[g.split('.')[0]].groups.find(x => x.id === g.split('.')[1]).adj || {}), ng);
+    await p.selectOption('[data-act="bookmark"]', String(bm.n - 1)); await p.waitForTimeout(150);
+    const after = await p.evaluate(([g, row]) => { const M = window.__mp, k = g.split('.')[0], G = M.S.cls[k].groups.find(x => x.id === g.split('.')[1]); return [(G.adj || {})[M.S.cls[k].seq[row].id] || 0, document.querySelector('[data-act="bookmark"]').dataset.n]; }, [ng, bm.row]);
+    await p.click('#toast [data-act="undo"]'); await p.waitForTimeout(150);
+    const adj2 = await p.evaluate(g => JSON.stringify(window.__mp.S.cls[g.split('.')[0]].groups.find(x => x.id === g.split('.')[1]).adj || {}), ng);
+    bmRes = { after, same: adj0 === adj2 };
+  }
+  ok(bm && bm.opts > 1 && (!bmRes || (bmRes.after[0] >= 1 && bmRes.same)), 'Jahr: Lesezeichen „eine Stunde weniger geschafft“ verlängert die Einheit, rückgängig ' + JSON.stringify([bm, bmRes]));
+  await p.evaluate(() => { const M = window.__mp; M.UI.planSel = null; M.UI.planView = 'timeline'; M.UI.date = '2026-11-17'; location.hash = 'heute'; }); await p.waitForTimeout(150);
   await p.waitForTimeout(900);
 
   // Speicherung im Browser (ohne Claude-Datenbank, z. B. GitHub Pages)
@@ -935,6 +974,7 @@ function serve(dir) {
   // Neuladen im selben Tab
   const p2 = p;
   await p.reload(); await p.waitForTimeout(400);
+  await p.evaluate(() => { window.__mp.UI.listAll = true; window.__mp.UI.planAdj = true; });
   await p.evaluate(() => { location.hash = 'einstellungen'; }); await p.waitForTimeout(200);
   const kept = await p2.evaluate(() => { const m = window.__mp; return [m.S.settings.years.map(y => y.id).join(','), m.S.cls.kl8.groups[0].tt.length, m.S.cls.kl8.groups[0].off.length, document.getElementById('banner').dataset.kind, m.S.cls.kl8.groups.length]; });
   ok(kept[0] === '2026-27,2027-28' && kept[1] === 3 && kept[2] === 1 && kept[3] === 'local' && kept[4] === 2, 'Nach dem Neuladen ist alles noch da (localStorage) ' + JSON.stringify(kept));
